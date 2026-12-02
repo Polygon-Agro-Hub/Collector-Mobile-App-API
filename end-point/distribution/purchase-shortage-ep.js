@@ -59,12 +59,38 @@ function parseBase64File(base64String) {
 
 exports.getOfficerShortages = async (req, res) => {
   try {
-    const officerId = req.user?.id || 232;
-    const data = await dao.getShortagesForOfficer(officerId);
+    const officerId = req.user?.id;
+    if (!officerId) {
+      return res.status(401).json({
+        success: false,
+        message: "Officer authentication required",
+      });
+    }
+
+    const todayColombo = dao.getColomboTodayYmd();
+    const rawDate = req.query?.date ? String(req.query.date).trim() : todayColombo;
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid date format. Expected YYYY-MM-DD.",
+      });
+    }
+
+    if (rawDate > todayColombo) {
+      return res.status(400).json({
+        success: false,
+        message: "Future dates are not allowed.",
+      });
+    }
+
+    const data = await dao.getShortagesForOfficer(officerId, rawDate);
 
     return res.status(200).json({
       success: true,
       data,
+      filterDate: rawDate,
+      serverTimeMs: Date.now(),
     });
   } catch (error) {
     console.error("Error in getOfficerShortages:", error);
@@ -164,6 +190,9 @@ exports.submitPurchase = async (req, res) => {
     const status = error.statusCode || 500;
     return res.status(status).json({
       success: false,
+      code: error.code || undefined,
+      collectionDateDisplay: error.collectionDateDisplay || undefined,
+      deadlineDateDisplay: error.deadlineDateDisplay || undefined,
       message: error.message || "Failed to submit purchase",
       error: error.message,
     });
