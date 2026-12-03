@@ -250,8 +250,7 @@ const generateInvoiceHTML = (
 
     return order.packages
       .map((pkg, packageIndex) => {
-        const { finalTotal, originalTotal, serviceFee, packingFee } =
-          getPackagePricing(pkg);
+        const { finalTotal, originalTotal } = getPackagePricing(pkg);
         const packageItemsCount = Array.isArray(pkg.packageItems)
           ? pkg.packageItems.length
           : 0;
@@ -260,7 +259,6 @@ const generateInvoiceHTML = (
         if (Array.isArray(pkg.packageItems)) {
           packageDetailsRows = pkg.packageItems
             .map((item, itemIndex) => {
-              const itemTotal = parseFloat(item.price || 0);
               const itemQty = parseFloat(item.qty || 0);
               const unitStr = item.unit ? `\u00A0${item.unit}` : "\u00A0Kg";
 
@@ -270,30 +268,10 @@ const generateInvoiceHTML = (
                 <td class="tabledata">${item.productTypeName || item.category || "N/A"}</td>
                 <td class="tabledata" style="color:#000;">${item.productDisplayName || "N/A"}</td>
                 <td class="tabledata">${itemQty}${unitStr}</td>
-                <td class="tabledata">${formatCurrency(itemTotal)}</td>
               </tr>`;
             })
             .join("");
         }
-
-        const hasCharges = serviceFee > 0 || packingFee > 0;
-        const chargesBox = hasCharges
-          ? `
-          <div style="margin:12px;padding:16px;background:#f0f5ff;border-radius:10px;display:flex;align-items:center;">
-            <div style="flex:1;">
-              <p class="bold" style="margin:0 0 4px 0;">Additional Charges</p>
-              <p style="font-size:12px;margin:0;">Service Fee &amp; Packing Fee*</p>
-            </div>
-            <div style="border-left:1px solid #999;padding-left:20px;min-width:230px;">
-              <div style="display:flex;justify-content:space-between;padding:6px 0;font-size:14px;">
-                <span style="font-weight:550;">Service Fee</span><span>${formatCurrency(serviceFee)}</span>
-              </div>
-              <div style="display:flex;justify-content:space-between;padding:6px 0;font-size:14px;">
-                <span style="font-weight:550;">Packing Fee</span><span>${formatCurrency(packingFee)}</span>
-              </div>
-            </div>
-          </div>`
-          : "";
 
         // reviewValue = 0 / NULL: struck-through price first, bold price after it
         const priceHtml = `
@@ -308,19 +286,17 @@ const generateInvoiceHTML = (
             <div class="bold">${pkg.displayName || `Package ${packageIndex + 1}`} (${formatItemCount(packageItemsCount)} ${pluralizeItemWord(packageItemsCount)})</div>
             <div>${priceHtml}</div>
           </div>
-          <div style="border:1px solid #ddd;border-radius:10px;">
+          <div style="border:1px solid #ddd;border-radius:10px;overflow:hidden;">
             ${packageDetailsRows
               ? `<table class="table">
                   <tr>
                     <th style="text-align:left;border-top-left-radius:10px">Index</th>
                     <th style="text-align:left">Category</th>
                     <th style="text-align:left">Item Description</th>
-                    <th style="text-align:left">QTY</th>
-                    <th style="text-align:left;border-top-right-radius:10px">Amount (Rs.)</th>
+                    <th style="text-align:left;border-top-right-radius:10px">QTY</th>
                   </tr>
                   ${packageDetailsRows}
-                </table>
-                ${chargesBox}`
+                </table>`
               : `<div style="padding:20px;text-align:center;color:#666;">Package items not available</div>`}
           </div>
         </div>`;
