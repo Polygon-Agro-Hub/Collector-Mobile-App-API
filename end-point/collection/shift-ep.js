@@ -1,10 +1,20 @@
 const axios = require("axios");
 const shiftDao = require("../../dao/collection/shift-dao");
 const {
-  END_SHIFT_REQ_SMS_CONTACT,
+  getEndShiftSmsContacts,
+  resolveShiftEnvironment,
   SHIFT_WINDOW_START_HOUR,
   SHIFT_WINDOW_START_MINUTE,
 } = require("../../constants/shift-config");
+
+const normalizeSmsPhone = (phone) => {
+  const raw = String(phone || "").replace(/[\s-]+/g, "");
+  if (!raw) return "";
+  if (raw.startsWith("+")) return raw;
+  if (raw.startsWith("0")) return `+94${raw.replace(/^0+/, "")}`;
+  if (raw.length === 9 && raw.startsWith("7")) return `+94${raw}`;
+  return `+${raw}`;
+};
 
 const getColomboTimeInfo = () => {
   const now = new Date();
@@ -38,11 +48,16 @@ const getColomboTimeInfo = () => {
   };
 };
 
-const sendEndShiftSms = async (centreCode, centreName) => {
-  const formattedPhone = String(END_SHIFT_REQ_SMS_CONTACT).replace(/\s+/g, "");
-  const cleanPhone = formattedPhone.startsWith("+")
-    ? formattedPhone
-    : `+${formattedPhone.replace(/^0+/, "")}`;
+const sendEndShiftSms = async (centreCode, centreName, requestHost = "") => {
+  const env = resolveShiftEnvironment(requestHost);
+  const contacts = getEndShiftSmsContacts(requestHost);
+  const cleanPhones = Array.from(
+    new Set(contacts.map(normalizeSmsPhone).filter(Boolean))
+  );
+
+  if (cleanPhones.length === 0) {
+    throw new Error("No valid SMS contact numbers configured for end shift request.");
+  }
 
   const message = `${centreCode}-${centreName} has requested to end the collection shift for today.`;
 
@@ -53,11 +68,14 @@ const sendEndShiftSms = async (centreCode, centreName) => {
   };
   const body = {
     source: "Polygon",
-    destinations: [cleanPhone],
+    destinations: cleanPhones,
     content: { sms: message },
     transports: ["sms"],
   };
 
+  console.log(
+    `[ShiftSMS] Sending end shift SMS (${env}) to: ${cleanPhones.join(", ")}`
+  );
   const response = await axios.post(apiUrl, body, { headers, timeout: 10000 });
   return response.data;
 };
@@ -162,9 +180,14 @@ exports.requestEndShift = async (req, res) => {
     await shiftDao.markShiftAsEnded(context.comCenId, effectiveOfficerId);
     const updatedShift = await shiftDao.getTodayShiftByComCenId(context.comCenId);
 
+    const requestHost = req.headers?.["x-forwarded-host"] || req.get?.("host") || "";
     let smsSent = false;
     try {
-      await sendEndShiftSms(context.centreCode || "", context.centreName || "");
+      await sendEndShiftSms(
+        context.centreCode || "",
+        context.centreName || "",
+        requestHost
+      );
       smsSent = true;
     } catch (smsErr) {
       console.error(
