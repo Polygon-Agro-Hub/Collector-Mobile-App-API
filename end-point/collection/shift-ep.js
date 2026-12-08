@@ -100,6 +100,7 @@ exports.getShiftStatus = async (req, res) => {
 
     const shift = await shiftDao.getTodayShiftByComCenId(context.comCenId);
     const colombo = getColomboTimeInfo();
+    const hasShiftAssigned = Boolean(shift);
 
     return res.status(200).json({
       success: true,
@@ -107,8 +108,10 @@ exports.getShiftStatus = async (req, res) => {
         comCenId: context.comCenId,
         centreCode: context.centreCode,
         centreName: context.centreName,
-        isEnded: shift ? Number(shift.isEnded) : 0,
-        isClosed: shift ? Number(shift.isClosed) : 0,
+        hasShiftAssigned,
+        shiftId: shift?.id || null,
+        isEnded: hasShiftAssigned ? Number(shift.isEnded) : 0,
+        isClosed: hasShiftAssigned ? Number(shift.isClosed) : 0,
         reqOfficerId: shift?.reqOfficerId || null,
         reqAt: shift?.reqAt || null,
         assignDate: shift?.assignDate || colombo.date,
@@ -163,7 +166,15 @@ exports.requestEndShift = async (req, res) => {
     }
 
     const existingShift = await shiftDao.getTodayShiftByComCenId(context.comCenId);
-    if (existingShift && Number(existingShift.isEnded) === 1) {
+    if (!existingShift) {
+      return res.status(404).json({
+        success: false,
+        hasShiftAssigned: false,
+        message: "No collection shift is assigned for your centre today.",
+      });
+    }
+
+    if (Number(existingShift.isEnded) === 1) {
       return res.status(409).json({
         success: false,
         alreadyEnded: true,
