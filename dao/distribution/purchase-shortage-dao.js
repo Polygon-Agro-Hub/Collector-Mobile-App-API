@@ -1,12 +1,48 @@
-﻿const db = require("../../startup/database");
+const db = require("../../startup/database");
 
-exports.getShortagesForOfficer = async (officerId) => {
+const BUSINESS_UTC_OFFSET = "+05:30";
+const COLOMBO_OFFSET_MS = 330 * 60 * 1000;
+
+function getColomboTodayYmd() {
+  return new Date(Date.now() + COLOMBO_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+function computeDeadlineInfo(collectionDateYmd) {
+  if (!collectionDateYmd) return null;
+  const [y, m, d] = collectionDateYmd.split("-").map(Number);
+  const nextDayUtc = new Date(Date.UTC(y, m - 1, d + 1));
+  const deadlineDateYmd = nextDayUtc.toISOString().slice(0, 10);
+
+  const collectionDateDisplay = collectionDateYmd.replace(/-/g, "/");
+  const deadlineDateDisplay = deadlineDateYmd.replace(/-/g, "/");
+  const deadlineAt = `${deadlineDateYmd}T12:00:00${BUSINESS_UTC_OFFSET}`;
+  const deadlineMs = Date.parse(deadlineAt);
+
+  return {
+    collectionDate: collectionDateYmd,
+    collectionDateDisplay,
+    deadlineDate: deadlineDateYmd,
+    deadlineDateDisplay,
+    deadlineAt,
+    deadlineMs,
+    isExpired: Date.now() >= deadlineMs,
+  };
+}
+
+exports.getColomboTodayYmd = getColomboTodayYmd;
+exports.computeDeadlineInfo = computeDeadlineInfo;
+
+exports.getShortagesForOfficer = async (officerId, filterDate) => {
+  const targetDate = filterDate || getColomboTodayYmd();
+
   const sql = `
     SELECT 
       sa.id AS srtAssignId,
       sa.status AS assignStatus,
       s.mpItemId,
       s.shortageQty,
+      s.createdAt AS shortageCreatedAt,
+      DATE_FORMAT(CONVERT_TZ(s.createdAt, '+00:00', '+05:30'), '%Y-%m-%d') AS collectionDate,
       sa.qty,
       sa.ceilling AS ceilingPercent,
       mi.displayName AS name,
@@ -37,11 +73,11 @@ exports.getShortagesForOfficer = async (officerId) => {
     WHERE sa.status = 'Finalize'
       AND sa.assignOfficerId = ?
       AND sa.assignOfficerId IS NOT NULL
-      AND DATE(sa.finalizeAt) = DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30'))
+      AND DATE(CONVERT_TZ(s.createdAt, '+00:00', '+05:30')) = ?
     ORDER BY sa.id DESC;
   `;
 
-  const [rows] = await db.collectionofficer.promise().query(sql, [officerId]);
+  const [rows] = await db.collectionofficer.promise().query(sql, [officerId, targetDate]);
 
   return rows.map((row) => {
     const gradeAPrice = row.gradeAPrice ? parseFloat(row.gradeAPrice) : 200;
@@ -53,6 +89,7 @@ exports.getShortagesForOfficer = async (officerId) => {
     const remainingKg = Math.max(0, assignedQty - prchQty);
 
     const isCompleted = remainingKg === 0;
+    const deadlineInfo = computeDeadlineInfo(row.collectionDate);
 
     return {
       srtAssignId: row.srtAssignId,
@@ -61,6 +98,14 @@ exports.getShortagesForOfficer = async (officerId) => {
       assignedQty: assignedQty,
       kg: remainingKg,
       shortageQty: parseFloat(row.shortageQty || 0),
+      shortageCreatedAt: row.shortageCreatedAt,
+      collectionDate: deadlineInfo?.collectionDate || null,
+      collectionDateDisplay: deadlineInfo?.collectionDateDisplay || null,
+      deadlineDate: deadlineInfo?.deadlineDate || null,
+      deadlineDateDisplay: deadlineInfo?.deadlineDateDisplay || null,
+      deadlineAt: deadlineInfo?.deadlineAt || null,
+      deadlineMs: deadlineInfo?.deadlineMs || null,
+      isExpired: deadlineInfo?.isExpired ?? false,
       ceilingPercent: ceilingPercent,
       ceilingPrice: parseFloat(calculatedCeilingPrice.toFixed(2)),
       gradeAPrice: gradeAPrice,
@@ -85,11 +130,13 @@ exports.submitShortagePurchase = async ({
   const checkSql = `
     SELECT 
       sa.qty AS assignedQty, 
-      COALESCE(SUM(sp.prchQty), 0) AS existingPrchQty
+      COALESCE(SUM(sp.prchQty), 0) AS existingPrchQty,
+      DATE_FORMAT(CONVERT_TZ(s.createdAt, '+00:00', '+05:30'), '%Y-%m-%d') AS collectionDate
     FROM collection_officer.shortageassigned sa
+    INNER JOIN collection_officer.shortage s ON sa.shortageassigned = s.id
     LEFT JOIN collection_officer.shortagepurchase sp ON sa.id = sp.srtAssignId
     WHERE sa.id = ?
-    GROUP BY sa.id;
+    GROUP BY sa.id, s.createdAt;
   `;
 
   const [checkRows] = await db.collectionofficer.promise().query(checkSql, [srtAssignId]);
@@ -97,6 +144,18 @@ exports.submitShortagePurchase = async ({
   if (checkRows.length === 0) {
     const err = new Error("Shortage assignment not found");
     err.statusCode = 404;
+    throw err;
+  }
+
+  const deadlineInfo = computeDeadlineInfo(checkRows[0].collectionDate);
+  if (deadlineInfo && deadlineInfo.isExpired) {
+    const err = new Error(
+      `The shortage for ${deadlineInfo.collectionDateDisplay} cannot be collected after 12:00 PM on ${deadlineInfo.deadlineDateDisplay}.`
+    );
+    err.statusCode = 403;
+    err.code = "DEADLINE_EXCEEDED";
+    err.collectionDateDisplay = deadlineInfo.collectionDateDisplay;
+    err.deadlineDateDisplay = deadlineInfo.deadlineDateDisplay;
     throw err;
   }
 
