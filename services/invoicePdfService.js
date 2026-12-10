@@ -2,11 +2,8 @@ const puppeteer = require("puppeteer-core");
 const { logoBase64 } = require("./logoBase64");
 
 // ─── Package pricing ──────────────────────────────────────────────────────────
-// reviewValue != 0 / NULL (reviewed):
-//   price shown     = SUM(orderpackageitems.price) + S.F. + P.F.   (no strike-through)
-// reviewValue = 0 / NULL (not reviewed):
-//   bold price      = marketplacepackages.productPrice + P.F. + S.F.
-//   struck-through  = SUM(orderpackageitems.price) + S.F. + P.F.
+// Always use marketplacepackages.packageFee directly from the DB (NULL -> 0),
+// without adding packing/service/item values or showing a struck-through price.
 
 const getReviewValue = (pkg) =>
   pkg.reviewValue ??
@@ -15,56 +12,9 @@ const getReviewValue = (pkg) =>
   pkg.packageReviewValue ??
   null;
 
-const isReviewed = (pkg) => {
-  const raw = getReviewValue(pkg);
-  if (raw === null || raw === undefined) {
-    if (!("reviewValue" in pkg)) {
-      console.warn(
-        `[PDF] package "${pkg.displayName}" has no reviewValue field - treated as NOT reviewed. Select orderpackage.reviewValue in the packages query.`,
-      );
-    }
-    return false;
-  }
-  const v = parseFloat(raw);
-  return !isNaN(v) && v !== 0;
-};
-
 const getPackagePricing = (pkg) => {
-  const serviceFee =
-    parseFloat(pkg.packageServiceFee ?? pkg.serviceFee ?? 0) || 0;
-  const packingFee =
-    parseFloat(pkg.packagePackingFee ?? pkg.packingFee ?? 0) || 0;
-
-  // SUM(orderpackageitems.price)
-  const itemsSum = (Array.isArray(pkg.packageItems) ? pkg.packageItems : []).reduce(
-    (sum, item) => sum + (parseFloat(item.price) || 0),
-    0,
-  );
-
-  // marketplacepackages.productPrice (looked up via orderpackage.packageId)
-  const packagePrice =
-    parseFloat(pkg.productPrice ?? pkg.packagePrice ?? 0) || 0;
-
-  const itemsTotal = itemsSum + serviceFee + packingFee;
-
-  if (isReviewed(pkg)) {
-    return { finalTotal: itemsTotal, originalTotal: null, serviceFee, packingFee };
-  }
-
-  // reviewValue = 0 / NULL -> bold = package price + fees,
-  // struck-through = items + fees (hidden when identical)
-  if (packagePrice <= 0) {
-    return { finalTotal: itemsTotal, originalTotal: null, serviceFee, packingFee };
-  }
-
-  const packageTotal = packagePrice + packingFee + serviceFee;
-  return {
-    finalTotal: packageTotal,
-    originalTotal:
-      Math.abs(itemsTotal - packageTotal) > 0.001 ? itemsTotal : null,
-    serviceFee,
-    packingFee,
-  };
+  const packageFee = parseFloat(pkg.packageFee ?? 0) || 0;
+  return { finalTotal: packageFee, originalTotal: null };
 };
 
 const calculatePackageTotal = (pkg) => getPackagePricing(pkg).finalTotal;
@@ -158,7 +108,7 @@ const generateInvoiceHTML = (
     order.packages.length > 0
   ) {
     order.packages.forEach((pkg) => {
-      // calculatePackageTotal already includes S.F. + P.F.
+      // calculatePackageTotal uses marketplacepackages.packageFee directly
       totalPackagePrice += calculatePackageTotal(pkg);
       totalPackingFee += parseFloat(pkg.packagePackingFee ?? pkg.packingFee ?? 0) || 0;
       totalServiceFee += parseFloat(pkg.packageServiceFee ?? pkg.serviceFee ?? 0) || 0;
@@ -250,7 +200,7 @@ const generateInvoiceHTML = (
 
     return order.packages
       .map((pkg, packageIndex) => {
-        const { finalTotal, originalTotal } = getPackagePricing(pkg);
+        const { finalTotal } = getPackagePricing(pkg);
         const packageItemsCount = Array.isArray(pkg.packageItems)
           ? pkg.packageItems.length
           : 0;
@@ -273,11 +223,7 @@ const generateInvoiceHTML = (
             .join("");
         }
 
-        // reviewValue = 0 / NULL: struck-through price first, bold price after it
         const priceHtml = `
-          ${originalTotal !== null
-            ? `<span style="text-decoration:line-through;font-size:14px;color:#333;margin-right:8px;">${formatCurrency(originalTotal)}</span>`
-            : ""}
           <span style="font-weight:550;font-size:16px;">${formatCurrency(finalTotal)}</span>`;
 
         return `
@@ -630,7 +576,7 @@ const generateInvoiceHTML = (
         <div>
           <p style="margin:0 0 4px 0;"><span style="font-weight:550;font-size:16px">Polygon Holdings (Private) Limited</span></p>
           <p class="headerp">No. 42/46, Nawam Mawatha, Colombo 02.</p>
-          <p class="headerp">Contact No : 011 431 3433</p>
+          <p class="headerp">Contact No : +94 71 2 795 795</p>
           <p class="headerp">Email Address : info@polygon.lk</p>
         </div>
         <div>
