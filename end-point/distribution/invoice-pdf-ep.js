@@ -80,8 +80,11 @@ const calculateInvoiceTotal = (order, deliveryFee) => {
 
   total += effectiveDeliveryFee;
 
-  // Non-package orders: service fee = fullTotal - additional items - delivery
-  if (order.isPackage === 0) {
+  const isMarketplaceOrder =
+    (order.orderApp || "").trim().toLowerCase() === "marketplace";
+
+  // Non-package non-Marketplace orders: service fee = fullTotal - additional items - delivery
+  if (order.isPackage === 0 && !isMarketplaceOrder) {
     const sumAdditionalPrice = (order.additionalItems || []).reduce(
       (sum, item) => sum + (parseFloat(item.price || 0) || 0),
       0,

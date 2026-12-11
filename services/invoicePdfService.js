@@ -40,15 +40,15 @@ function detectPaymentType(payType, deliveryMethod, creditPaid, grandTotal) {
   const fullyCoveredByCredit = hasCredit && creditPaid >= grandTotal - 0.01;
 
   if (fullyCoveredByCredit) {
-    return "Credit Balance";
+    return "Polygon Wallet";
   }
 
   if (payType === "Card") {
-    return hasCredit ? "Online Transfer + Credit Balance" : "Online Transfer";
+    return hasCredit ? "Online Transfer + Polygon Wallet" : "Online Transfer";
   }
 
   const base = isPickup ? "Cash on Pickup" : "Cash on Delivery";
-  return hasCredit ? `${base} + Credit Balance` : base;
+  return hasCredit ? `${base} + Polygon Wallet` : base;
 }
 
 const formatDate = (dateString) => {
@@ -155,8 +155,11 @@ const generateInvoiceHTML = (
     0
   );
 
+  const isMarketplaceOrder =
+    (order.orderApp || "").trim().toLowerCase() === "marketplace";
+
   let isServiceFeeApplicable = false;
-  if (order.isPackage === 0) {
+  if (order.isPackage === 0 && !isMarketplaceOrder) {
     isServiceFeeApplicable = true;
     const poFullTotal = parseFloat(
       order.fullTotal || order.orderStatus?.fullTotal || 0
@@ -434,7 +437,7 @@ const generateInvoiceHTML = (
   if (creditPaidNum > 0) {
     paymentRowsHtml += `
       <div style="display:flex;justify-content:space-between;margin-right:20px;color:#16a34a;font-weight:bold;" class="ptext">
-        <p>Credit Balance Used</p><p>${formatCurrency(creditPaidNum)}</p>
+        <p>Polygon Wallet Used</p><p>${formatCurrency(creditPaidNum)}</p>
       </div>`;
 
     const remainingAfterCredit = totalAmount - creditPaidNum;
