@@ -55,25 +55,8 @@ const resolveDeliveryFee = (order, cities) => {
 };
 
 // Price of one package, matching the invoice PDF:
-//   reviewValue != 0 / NULL -> SUM(orderpackageitems.price) + Packing Fee + Service Fee
-//   reviewValue = 0 / NULL  -> marketplacepackages.productPrice + Packing Fee + Service Fee
-const calculatePackageAmount = (pkg) => {
-  const itemsSum = (Array.isArray(pkg.packageItems) ? pkg.packageItems : []).reduce(
-    (sum, item) => sum + (parseFloat(item.price) || 0),
-    0,
-  );
-  const packingFee = parseFloat(pkg.packingFee ?? pkg.packagePackingFee ?? 0) || 0;
-  const serviceFee = parseFloat(pkg.serviceFee ?? pkg.packageServiceFee ?? 0) || 0;
-  const packagePrice = parseFloat(pkg.productPrice ?? pkg.packagePrice ?? 0) || 0;
-
-  const reviewValue = parseFloat(pkg.reviewValue);
-  const isReviewed = !isNaN(reviewValue) && reviewValue !== 0;
-
-  if (isReviewed || packagePrice <= 0) {
-    return itemsSum + packingFee + serviceFee;
-  }
-  return packagePrice + packingFee + serviceFee;
-};
+//   Always use marketplacepackages.packageFee directly (NULL -> 0).
+const calculatePackageAmount = (pkg) => parseFloat(pkg.packageFee ?? 0) || 0;
 
 // Grand total, kept in line with the invoice PDF.
 const calculateInvoiceTotal = (order, deliveryFee) => {
@@ -97,8 +80,11 @@ const calculateInvoiceTotal = (order, deliveryFee) => {
 
   total += effectiveDeliveryFee;
 
-  // Non-package orders: service fee = fullTotal - additional items - delivery
-  if (order.isPackage === 0) {
+  const isMarketplaceOrder =
+    (order.orderApp || "").trim().toLowerCase() === "marketplace";
+
+  // Non-package non-Marketplace orders: service fee = fullTotal - additional items - delivery
+  if (order.isPackage === 0 && !isMarketplaceOrder) {
     const sumAdditionalPrice = (order.additionalItems || []).reduce(
       (sum, item) => sum + (parseFloat(item.price || 0) || 0),
       0,
